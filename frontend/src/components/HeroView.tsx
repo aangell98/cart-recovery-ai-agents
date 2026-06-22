@@ -32,7 +32,7 @@ export default function HeroView({ onStartDemo, onExplore, onGoLive }: Props) {
             {[1, 2, 3].map((i) => (
               <div key={i} className="absolute rounded-full border border-primary-400/20" style={{ inset: `${i * 14}%` }} />
             ))}
-            <div className="absolute inset-0 origin-center animate-radar" style={{ background: 'conic-gradient(from 0deg, rgba(236,0,0,0.35), transparent 35%)', borderRadius: '9999px' }} />
+            <div className="absolute inset-0 origin-center animate-radar" style={{ background: 'conic-gradient(from 0deg, rgba(79,70,229,0.35), transparent 35%)', borderRadius: '9999px' }} />
             <div className="absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary-400" />
             {[[28, 34], [66, 60], [44, 72], [72, 30]].map(([x, y], i) => (
               <span key={i} className="absolute h-2.5 w-2.5 rounded-full bg-primary-400 animate-pulse-soft" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${i * 0.4}s` }} />
@@ -51,7 +51,7 @@ export default function HeroView({ onStartDemo, onExplore, onGoLive }: Props) {
           </div>
 
           <div className="inline-flex items-center gap-2 rounded-full border border-primary-400/30 bg-primary-500/10 px-3 py-1 text-xs font-semibold text-primary-200">
-            <Sparkles size={13} /> Caso de uso SS-14 · Taller de IA agéntica
+            <Sparkles size={13} /> Recuperación de carritos · IA agéntica
           </div>
 
           <h1 className="mt-5 max-w-3xl text-balance text-4xl font-black leading-[1.05] tracking-tight sm:text-6xl">

@@ -45,7 +45,7 @@ function SceneIntro({ active }: { active: boolean }) {
         </span>
       </div>
       <div className={`inline-flex items-center gap-2 rounded-full border border-primary-400/30 bg-primary-500/10 px-4 py-1.5 text-sm font-semibold text-primary-200 ${active ? 'animate-pop-in' : ''}`}>
-        <Sparkles size={15} /> Caso de uso SS-14
+        <Sparkles size={15} /> Recuperación de carritos
       </div>
       <h1 className={`mt-6 text-5xl font-black tracking-tight text-white sm:text-7xl ${active ? 'animate-slide-in' : ''}`}>
         Anatomía de una <span className="bg-gradient-to-r from-primary-400 to-rose-300 bg-clip-text text-transparent">recuperación</span>
@@ -67,7 +67,7 @@ function SceneDetect({ active }: { active: boolean }) {
       <div className={`flex items-center justify-center ${active ? 'animate-slide-in-left' : ''}`}>
         <div className="relative h-72 w-72">
           {[1, 2, 3, 4].map((i) => <div key={i} className="absolute rounded-full border border-primary-400/20" style={{ inset: `${i * 11}%` }} />)}
-          <div className="absolute inset-0 origin-center animate-radar" style={{ background: 'conic-gradient(from 0deg, rgba(236,0,0,0.4), transparent 35%)', borderRadius: '9999px' }} />
+          <div className="absolute inset-0 origin-center animate-radar" style={{ background: 'conic-gradient(from 0deg, rgba(79,70,229,0.4), transparent 35%)', borderRadius: '9999px' }} />
           <div className="absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary-400" />
           {/* blip de Marta */}
           <div className={`absolute left-[62%] top-[40%] transition-all duration-700 ${ping ? 'scale-100 opacity-100' : 'scale-0 opacity-0'}`}>
