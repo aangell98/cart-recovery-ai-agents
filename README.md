@@ -1,12 +1,19 @@
 <div align="center">
 
-<img src="frontend/public/brand-logo.svg" alt="Acme" height="44" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="frontend/public/brand-logo-dark.svg" />
+  <img src="frontend/public/brand-logo.svg" alt="Acme" height="46" />
+</picture>
 
 # Cart Recovery AI Agents
 
 **Agentic, omnichannel recovery of abandoned carts & quotes — governed by Microsoft.**
 
 `React 18` · `TypeScript` · `Vite` · `Tailwind` &nbsp;•&nbsp; `FastAPI` · `Azure OpenAI` · `Microsoft Agent Framework` &nbsp;•&nbsp; `Azure Container Apps` · `Static Web Apps`
+
+### ▶ [Live demo](https://purple-forest-08b16d503.7.azurestaticapps.net)
+
+<sub>Brand-agnostic preset · the Intro mode runs entirely on mock data (no backend required).</sub>
 
 </div>
 
