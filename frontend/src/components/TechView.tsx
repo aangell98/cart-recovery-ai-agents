@@ -3,14 +3,14 @@ import {
   CheckCircle2, Zap, Send,
 } from 'lucide-react';
 import { Card, useInView } from '../lib/ui';
-import { MS_STACK } from '../brand';
+import { MS_STACK, publicAsset } from '../brand';
 
 const FLOW = [
-  { logo: '/logos/functions.svg', title: 'Abandono detectado', text: 'Event Grid + Functions capturan el evento del journey en milisegundos.' },
-  { logo: '/logos/foundry.svg', title: 'Agente en AI Foundry', text: 'Microsoft Agent Framework activa el agente de recuperación.' },
-  { logo: '/logos/azure-openai.svg', title: 'Azure OpenAI', text: 'Diagnostica el motivo del abandono y redacta el mensaje personalizado.' },
-  { logo: '/logos/communication.svg', title: 'Entrega multicanal', text: 'Communication Services envía por WhatsApp, email, SMS o push.' },
-  { logo: '/logos/cosmos-db.svg', title: 'Traza y mide', text: 'Cosmos DB + Fabric registran el resultado y la prima rescatada.' },
+  { logo: publicAsset('logos/functions.svg'), title: 'Abandono detectado', text: 'Event Grid + Functions capturan el evento del journey en milisegundos.' },
+  { logo: publicAsset('logos/foundry.svg'), title: 'Agente en AI Foundry', text: 'Microsoft Agent Framework activa el agente de recuperación.' },
+  { logo: publicAsset('logos/azure-openai.svg'), title: 'Azure OpenAI', text: 'Diagnostica el motivo del abandono y redacta el mensaje personalizado.' },
+  { logo: publicAsset('logos/communication.svg'), title: 'Entrega multicanal', text: 'Communication Services envía por WhatsApp, email, SMS o push.' },
+  { logo: publicAsset('logos/cosmos-db.svg'), title: 'Traza y mide', text: 'Cosmos DB + Fabric registran el resultado y la prima rescatada.' },
 ];
 
 const GOVERNANCE = [

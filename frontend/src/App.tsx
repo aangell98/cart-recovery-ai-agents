@@ -124,7 +124,7 @@ export default function App() {
           <div className="flex items-center gap-3">
             <BrandLogo className="h-6 w-auto" />
             <span className="text-slate-300">×</span>
-            <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600"><img src="/microsoft.svg" alt="Microsoft" className="h-5 w-5" /> Microsoft</span>
+            <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600"><img src={BRAND.microsoftLogo} alt="Microsoft" className="h-5 w-5" /> Microsoft</span>
           </div>
           <p className="max-w-xl text-xs text-slate-400">
             Demo conceptual · Caso de uso {BRAND.caseId} «{BRAND.caseTitle}». Datos ficticios.

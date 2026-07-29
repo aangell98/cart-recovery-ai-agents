@@ -1,6 +1,6 @@
 import { ArrowRight, PlayCircle, Sparkles, Radar, MessageCircle, Brain, Zap, ShieldCheck, RotateCcw } from 'lucide-react';
 import { AnimatedNumber, BrandLogo, useInView } from '../lib/ui';
-import { MS_STACK } from '../brand';
+import { BRAND, MS_STACK } from '../brand';
 
 interface Props { onStartDemo: () => void; onExplore: () => void; onGoLive?: () => void; }
 
@@ -45,7 +45,7 @@ export default function HeroView({ onStartDemo, onExplore, onGoLive }: Props) {
             <div className="rounded-xl bg-white px-3 py-2 shadow-lg"><BrandLogo className="h-6 w-auto" /></div>
             <span className="text-white/30">×</span>
             <span className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 backdrop-blur">
-              <img src="/microsoft.svg" alt="Microsoft" className="h-5 w-5" />
+              <img src={BRAND.microsoftLogo} alt="Microsoft" className="h-5 w-5" />
               <span className="text-sm font-semibold text-white/90">Microsoft</span>
             </span>
           </div>

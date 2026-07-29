@@ -4,6 +4,7 @@ import {
   MessageCircle, Clock, Gift, CheckCircle2, PartyPopper, Euro, TrendingUp, Send, ArrowDownRight,
 } from 'lucide-react';
 import { AnimatedNumber, ProgressRing, BrandLogo, useCountUp } from '../lib/ui';
+import { BRAND } from '../brand';
 import { CARTS, FUNNEL, LIVE_TICKER, PRODUCT_EMOJI } from '../data/cart';
 
 interface Props { open: boolean; onClose: () => void; }
@@ -41,7 +42,7 @@ function SceneIntro({ active }: { active: boolean }) {
         <div className="rounded-2xl bg-white px-4 py-3 shadow-2xl"><BrandLogo className="h-7 w-auto" /></div>
         <span className="text-2xl text-white/30">×</span>
         <span className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/5 px-4 py-3 backdrop-blur">
-          <img src="/microsoft.svg" alt="" className="h-6 w-6" /><span className="text-lg font-semibold text-white">Microsoft</span>
+          <img src={BRAND.microsoftLogo} alt="" className="h-6 w-6" /><span className="text-lg font-semibold text-white">Microsoft</span>
         </span>
       </div>
       <div className={`inline-flex items-center gap-2 rounded-full border border-primary-400/30 bg-primary-500/10 px-4 py-1.5 text-sm font-semibold text-primary-200 ${active ? 'animate-pop-in' : ''}`}>
@@ -276,7 +277,7 @@ function SceneSummary({ active }: { active: boolean }) {
       <div className={`mt-9 flex items-center gap-3 ${active ? 'animate-fade-in' : ''}`}>
         <div className="rounded-xl bg-white px-3 py-2 shadow-lg"><BrandLogo className="h-5 w-auto" /></div>
         <span className="text-white/30">×</span>
-        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-white/70"><img src="/microsoft.svg" alt="" className="h-5 w-5" /> Microsoft</span>
+        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-white/70"><img src={BRAND.microsoftLogo} alt="" className="h-5 w-5" /> Microsoft</span>
       </div>
       <p className="mt-3 text-sm text-white/40">Recuperación Inteligente de Carritos · event-driven, gobernado y auditable</p>
     </div>

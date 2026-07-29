@@ -171,7 +171,7 @@ export function BrandLogo({ className = 'h-7 w-auto' }: { className?: string }) 
 export function MicrosoftLogo({ withWordmark = true, className = '' }: { withWordmark?: boolean; className?: string }) {
   return (
     <span className={`inline-flex items-center gap-2 ${className}`}>
-      <img src="/microsoft.svg" alt="Microsoft" className="h-5 w-5" />
+      <img src={BRAND.microsoftLogo} alt="Microsoft" className="h-5 w-5" />
       {withWordmark && <span className="text-sm font-semibold text-slate-700">Microsoft</span>}
     </span>
   );
