@@ -23,7 +23,15 @@ build/
 *.local
 
 # Azure / deploy
-.azure/
+.azure/*
+!.azure/deployment-plan.md
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.plan
+exports/
+**/exports/
 
 # Editor / OS
 .DS_Store

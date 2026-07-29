@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cart-recovery.fullname" . }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    app.kubernetes.io/name: cart-recovery
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports: [{ name: http, port: {{ .Values.service.port }}, targetPort: http }]

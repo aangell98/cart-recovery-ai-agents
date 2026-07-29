@@ -30,7 +30,7 @@ _username_cache: str | None = None
 
 
 def _insecure_tls() -> bool:
-    return os.environ.get("INSECURE_TLS", "true").lower() in ("1", "true", "yes")
+    return os.environ.get("INSECURE_TLS", "false").lower() in ("1", "true", "yes")
 
 
 def token() -> str:
@@ -88,7 +88,11 @@ async def set_webhook(base_url: str) -> bool:
     url = base_url.rstrip("/") + "/api/telegram/webhook"
     try:
         async with httpx.AsyncClient(verify=not _insecure_tls(), timeout=20) as c:
-            r = await c.post(_api("setWebhook"), json={"url": url, "allowed_updates": ["message"]})
+            secret = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
+            if not secret:
+                logger.error("Telegram webhook requires TELEGRAM_WEBHOOK_SECRET")
+                return False
+            r = await c.post(_api("setWebhook"), json={"url": url, "allowed_updates": ["message"], "secret_token": secret})
             r.raise_for_status()
             logger.info("Webhook de Telegram configurado: %s", url)
             return True
@@ -123,3 +127,11 @@ def parse_update(js: object) -> dict | None:
         "start_payload": start_payload,
         "first_name": chat.get("first_name", ""),
     }
+
+
+def verify_webhook(headers: object) -> bool:
+    import hmac
+
+    expected = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
+    supplied = getattr(headers, "get", lambda *_: "")("X-Telegram-Bot-Api-Secret-Token", "")
+    return bool(expected and supplied and hmac.compare_digest(expected, supplied))

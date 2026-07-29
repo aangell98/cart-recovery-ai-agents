@@ -40,7 +40,7 @@ logger = logging.getLogger("recovery.whatsapp")
 
 
 def _insecure_tls() -> bool:
-    return os.environ.get("INSECURE_TLS", "true").lower() in ("1", "true", "yes")
+    return os.environ.get("INSECURE_TLS", "false").lower() in ("1", "true", "yes")
 
 
 def provider() -> str:
@@ -69,6 +69,30 @@ def business_number() -> str:
 def normalize_phone(raw: str) -> str:
     """Normaliza a E.164 simple: quita 'whatsapp:' y espacios."""
     return (raw or "").replace("whatsapp:", "").replace(" ", "").strip()
+
+
+def verify_webhook(headers: object, raw: bytes, form: dict | None, url: str) -> bool:
+    """Verify the configured provider before parsing a delivery payload."""
+    p = provider()
+    get = getattr(headers, "get", lambda *_: "")
+    if p == "sim":
+        return True
+    if p == "twilio":
+        token = os.environ.get("TWILIO_AUTH_TOKEN", "")
+        signature = get("X-Twilio-Signature", "")
+        signed = url + "".join(f"{key}{form[key]}" for key in sorted(form or {}))
+        expected = base64.b64encode(hmac.new(token.encode(), signed.encode(), hashlib.sha1).digest()).decode()
+        return bool(token and signature and hmac.compare_digest(expected, signature))
+    if p == "meta":
+        token = os.environ.get("META_WA_APP_SECRET", "")
+        signature = get("X-Hub-Signature-256", "")
+        expected = "sha256=" + hmac.new(token.encode(), raw, hashlib.sha256).hexdigest()
+        return bool(token and signature and hmac.compare_digest(expected, signature))
+    if p == "acs":
+        expected = os.environ.get("ACS_WEBHOOK_SECRET", "")
+        supplied = get("X-Recovery-ACS-Webhook-Token", "")
+        return bool(expected and supplied and hmac.compare_digest(expected, supplied))
+    return False
 
 
 # ── Envío ──────────────────────────────────────────────────────────────────────
@@ -169,7 +193,7 @@ def parse_inbound(content_type: str, raw: bytes, form: dict | None, js: object |
     out: list[dict] = []
 
     # Twilio: application/x-www-form-urlencoded con From / Body
-    if form and ("From" in form or "Body" in form):
+    if p == "twilio" and form and ("From" in form or "Body" in form):
         frm = normalize_phone(form.get("From", ""))
         body = form.get("Body", "")
         if frm and body:
@@ -177,25 +201,28 @@ def parse_inbound(content_type: str, raw: bytes, form: dict | None, js: object |
         return out
 
     if isinstance(js, dict):
-        # Genérico / simulado: {"from": "...", "text": "..."}
-        if "from" in js and ("text" in js or "body" in js):
+        # Generic payloads are deliberately accepted only in local simulation mode.
+        if p == "sim" and "from" in js and ("text" in js or "body" in js):
             out.append({"from": normalize_phone(str(js["from"])), "text": str(js.get("text") or js.get("body"))})
             return out
         # Meta Cloud API
-        try:
-            for entry in js.get("entry", []):
-                for change in entry.get("changes", []):
-                    value = change.get("value", {})
-                    for msg in value.get("messages", []):
-                        if msg.get("type") == "text":
-                            out.append({"from": normalize_phone(msg.get("from", "")), "text": msg.get("text", {}).get("body", "")})
-            if out:
-                return out
-        except (AttributeError, TypeError):
-            pass
+        if p == "meta":
+            try:
+                for entry in js.get("entry", []):
+                    for change in entry.get("changes", []):
+                        value = change.get("value", {})
+                        for msg in value.get("messages", []):
+                            if msg.get("type") == "text":
+                                out.append({"from": normalize_phone(msg.get("from", "")), "text": msg.get("text", {}).get("body", "")})
+                if out:
+                    return out
+            except (AttributeError, TypeError):
+                pass
 
     # ACS Event Grid: lista de eventos
     events = js if isinstance(js, list) else ([js] if isinstance(js, dict) else [])
+    if p != "acs":
+        return out
     for ev in events:
         if not isinstance(ev, dict):
             continue

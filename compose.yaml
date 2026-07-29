@@ -1,0 +1,28 @@
+services:
+  api:
+    build: ./backend
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      PORT: 8000
+      FRONTEND_URL: http://localhost:8080
+      ENVIRONMENT: development
+      ALLOW_LOCAL_DIRECT_AUTH: "true"
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_LIVE_API: http://localhost:8000
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_healthy

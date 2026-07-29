@@ -138,6 +138,12 @@ Shipped brand-agnostic. To make it yours, edit **one config file and two assets*
 - **Backend** → Azure **Container Apps** (Dockerfile included; auth to Azure OpenAI via
   managed identity, no keys). Point the frontend at it with `VITE_LIVE_API` at build time.
 
+## ♻️ Preservation and portable redeployment
+
+[`PRESERVATION.md`](PRESERVATION.md) documents the deterministic GitHub Pages showcase, local
+Compose restore, generic Helm chart, Azure/AWS Terraform profiles, provider-neutral AI settings,
+external messaging credentials/webhooks, and versioned encrypted/redacted export/restore bundles.
+
 ## ⚠️ Disclaimer
 
 Conceptual demo with **fictional data and illustrative knowledge**. Not a production product and

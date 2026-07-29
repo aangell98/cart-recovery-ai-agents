@@ -12,6 +12,13 @@ export function renderRich(text: string) {
 }
 
 export function LiveBadge({ health, status }: { health: Health | null; status: LiveStatus }) {
+  if (health?.service === 'offline-preservation') {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800">
+        <WifiOff size={12} /> PRESERVADO · sin red
+      </span>
+    );
+  }
   if (status === 'connecting') {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700">

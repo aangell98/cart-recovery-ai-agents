@@ -1,0 +1,7 @@
+# Observed parity reference: canonical SWA + shared Santander backend. Optional Mapfre is standalone.
+name_prefix                         = "cartrecovery-parity"
+location                            = "swedencentral"
+profile                             = "parity"
+topology                            = "shared"
+shared_container_app_environment_id = "/subscriptions/<subscription>/resourceGroups/<shared-rg>/providers/Microsoft.App/managedEnvironments/<environment>"
+azure_openai_resource_id            = "/subscriptions/<subscription>/resourceGroups/<ai-rg>/providers/Microsoft.CognitiveServices/accounts/<azure-openai>"

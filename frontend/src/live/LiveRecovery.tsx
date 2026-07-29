@@ -8,8 +8,8 @@ import { Card, Chip, useCountUp } from '../lib/ui';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   getCarts, streamDiagnose, streamRecoveryChat, streamAnalysis, connectCartFeed,
-  connectWhatsApp, startWhatsApp, startTelegram,
-  type CartLite, type Diagnosis, type Analysis, type Health, type LiveStatus,
+  connectWhatsApp, startWhatsApp, startTelegram, refreshMessagingTicket, boundedReconnectDelay, isCurrentSocketLifecycle,
+  type CartLite, type Diagnosis, type Analysis, type Health, type LiveStatus, type WhatsAppEvents,
 } from './api';
 import { LiveBadge, ModelChip, renderRich } from './LiveBadge';
 
@@ -73,6 +73,7 @@ function Confetti({ n = 90 }: { n?: number }) {
 export default function LiveRecovery({ health, status }: { health: Health | null; status: LiveStatus }) {
   const online = status === 'online';
   const live = health?.mode === 'live';
+  const offline = health?.service === 'offline-preservation';
 
   const [carts, setCarts] = useState<CartLite[]>([]);
   const [feedOpen, setFeedOpen] = useState(false);
@@ -122,8 +123,23 @@ export default function LiveRecovery({ health, status }: { health: Health | null
   const waCleanupRef = useRef<(() => void) | null>(null);
   const waAgentIdRef = useRef<string | null>(null);
   const tgStartingRef = useRef(false);
+  const waSessionIdRef = useRef<string | null>(null);
+  const waTicketRef = useRef<string | null>(null);
+  const reconnectAttemptsRef = useRef(0);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const socketEpochRef = useRef(0);
+  const disposedRef = useRef(false);
   useEffect(() => { channelRef.current = channel; }, [channel]);
-  useEffect(() => () => waCleanupRef.current?.(), []);
+  useEffect(() => {
+    disposedRef.current = false;
+    return () => {
+      disposedRef.current = true;
+      genRef.current++;
+      socketEpochRef.current++;
+      waCleanupRef.current?.();
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    };
+  }, []);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
@@ -153,6 +169,37 @@ export default function LiveRecovery({ health, status }: { health: Health | null
       onEnd: () => { if (genRef.current !== gen) return; setAnalysisLoading(false); },
       onError: () => { if (genRef.current !== gen) return; setAnalysisLoading(false); },
     }, ctrl.signal).catch(() => {});
+  };
+
+  const openMessagingSocket = (sessionId: string, ticket: string, events: WhatsAppEvents, gen: number) => {
+    if (disposedRef.current || genRef.current !== gen) return;
+    waSessionIdRef.current = sessionId;
+    waTicketRef.current = ticket;
+    const socketEpoch = ++socketEpochRef.current;
+    waCleanupRef.current?.();
+    const socketEvents: WhatsAppEvents = {
+      ...events,
+      onStatus: (open) => {
+        if (!isCurrentSocketLifecycle(gen, genRef.current, socketEpoch, socketEpochRef.current, disposedRef.current)) return;
+        events.onStatus?.(open);
+      },
+    };
+    waCleanupRef.current = connectWhatsApp(sessionId, ticket, socketEvents);
+    if (genRef.current === gen) setWaStarted(true);
+  };
+
+  const reconnectMessagingSocket = (events: WhatsAppEvents, gen: number) => {
+    if (disposedRef.current || genRef.current !== gen || channelRef.current !== 'whatsapp' || !waSessionIdRef.current) return;
+    const delay = boundedReconnectDelay(reconnectAttemptsRef.current++);
+    if (delay == null) return;
+    reconnectTimerRef.current = setTimeout(async () => {
+      try {
+        const refreshed = await refreshMessagingTicket(waSessionIdRef.current!);
+        if (!disposedRef.current && genRef.current === gen) openMessagingSocket(refreshed.session_id, refreshed.session_ticket, events, gen);
+      } catch {
+        reconnectMessagingSocket(events, gen);
+      }
+    }, delay);
   };
 
   const runAgentTurn = (
@@ -210,6 +257,8 @@ export default function LiveRecovery({ health, status }: { health: Health | null
 
     setSelected(cart);
     waCleanupRef.current?.(); waCleanupRef.current = null;
+    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    reconnectAttemptsRef.current = 0; waSessionIdRef.current = null; waTicketRef.current = null;
     setWaStarted(false); setWaConnected(false);
     tgStartingRef.current = false; setTgLink('');
     setReasoning(''); setDiag(null); setDiagMode(''); setDiagStreaming(true);
@@ -255,11 +304,24 @@ export default function LiveRecovery({ health, status }: { health: Health | null
     setAgentBusy(false); setAgentThinking(false); waAgentIdRef.current = null;
   };
 
+  const replayConversation = () => {
+    if (!selected || !diag || (!offline && channel !== 'pc')) return;
+    ctrlRef.current?.abort();
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
+    const gen = ++genRef.current;
+    resetConversation();
+    setAgentBusy(true);
+    runAgentTurn(selected, diag, [], undefined, true, gen, ctrl);
+  };
+
   const switchChannel = (c: 'pc' | 'whatsapp') => {
     if (c === channel) return;
     ctrlRef.current?.abort();
-    waCleanupRef.current?.(); waCleanupRef.current = null;
     const gen = ++genRef.current;
+    waCleanupRef.current?.(); waCleanupRef.current = null;
+    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    reconnectAttemptsRef.current = 0; waSessionIdRef.current = null; waTicketRef.current = null;
     const ctrl = new AbortController(); ctrlRef.current = ctrl;
     setChannel(c); channelRef.current = c;
     setWaStarted(false); setWaConnected(false); setTgLink('');
@@ -277,8 +339,14 @@ export default function LiveRecovery({ health, status }: { health: Health | null
     resetConversation();
     setAgentThinking(true);
     waCleanupRef.current?.();
-    waCleanupRef.current = connectWhatsApp(phone, {
-      onStatus: (open) => { if (genRef.current === gen) setWaConnected(open); },
+    const events: WhatsAppEvents = {
+      onStatus: (open) => {
+        if (genRef.current !== gen) return;
+        setWaConnected(open);
+        if (open) reconnectAttemptsRef.current = 0;
+        else reconnectMessagingSocket(events, gen);
+      },
+      onTicket: (ticket) => { waTicketRef.current = ticket; },
       onHello: ({ provider, history }) => {
         if (genRef.current !== gen) return;
         setWaProvider(provider);
@@ -315,12 +383,15 @@ export default function LiveRecovery({ health, status }: { health: Health | null
       onAnalysisStart: () => { if (genRef.current === gen) { setAnalysisLoading(true); setAnalysis(null); } },
       onAnalysisReasoning: (t) => { if (genRef.current === gen) setAnalysisReasoning((r) => r + t); },
       onAnalysisDone: (a) => { if (genRef.current === gen) { setAnalysis(a); setAnalysisLoading(false); } },
-    });
+    };
     try {
       const res = await startWhatsApp({ cart: selected, diagnosis: diag, phone });
       if (res?.provider) setWaProvider(res.provider);
-    } catch { /* ignore */ }
-    setWaStarted(true); setWaStarting(false);
+      openMessagingSocket(res.session_id, res.session_ticket, events, gen);
+    } catch {
+      setAgentThinking(false);
+    }
+    setWaStarting(false);
   };
 
   const startTelegramSession = async () => {
@@ -330,6 +401,8 @@ export default function LiveRecovery({ health, status }: { health: Health | null
     setWaStarted(false); setWaConnected(false); setTgLink('');
     resetConversation();
     waCleanupRef.current?.(); waCleanupRef.current = null;
+    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    reconnectAttemptsRef.current = 0;
     setWaProvider('telegram');
     try {
       const res = await startTelegram({ cart: selected, diagnosis: diag });
@@ -338,8 +411,14 @@ export default function LiveRecovery({ health, status }: { health: Health | null
       // Si el chat ya está vinculado (el presentador escaneó en un caso anterior), saltamos el QR:
       // la IA escribirá al mismo Telegram y la conversación se revela aquí en directo.
       if (res.bound) { setWaStarted(true); setAgentThinking(true); }
-      waCleanupRef.current = connectWhatsApp(res.code, {
-        onStatus: (open) => { if (genRef.current === gen) setWaConnected(open); },
+      const events: WhatsAppEvents = {
+        onStatus: (open) => {
+          if (genRef.current !== gen) return;
+          setWaConnected(open);
+          if (open) reconnectAttemptsRef.current = 0;
+          else reconnectMessagingSocket(events, gen);
+        },
+        onTicket: (ticket) => { waTicketRef.current = ticket; },
         onHello: ({ history }) => {
           if (genRef.current !== gen) return;
           if (history.length) {
@@ -377,7 +456,8 @@ export default function LiveRecovery({ health, status }: { health: Health | null
         onAnalysisStart: () => { if (genRef.current === gen) { setAnalysisLoading(true); setAnalysis(null); } },
         onAnalysisReasoning: (t) => { if (genRef.current === gen) setAnalysisReasoning((r) => r + t); },
         onAnalysisDone: (a) => { if (genRef.current === gen) { setAnalysis(a); setAnalysisLoading(false); } },
-      });
+      };
+      openMessagingSocket(res.session_id, res.session_ticket, events, gen);
     } catch {
       tgStartingRef.current = false;  // permite reintentar (lo relanza el useEffect)
     }
@@ -410,10 +490,21 @@ export default function LiveRecovery({ health, status }: { health: Health | null
               <h2 className="text-xl font-black tracking-tight">Demostración EN VIVO</h2>
             </div>
             <p className="mt-1.5 max-w-2xl text-sm text-white/60">
-              El agente diagnostica el carrito y <strong className="text-white/90">conversa en directo</strong> con el cliente sobre Azure OpenAI.
-              Elige un carrito del radar y <strong className="text-white/90">responde tú como el cliente</strong>.
+              {offline ? <>Reproducción determinista en el navegador: conserva el feed, diagnóstico y negociación sin contactar ningún proveedor.</> : <>El agente diagnostica el carrito y <strong className="text-white/90">conversa en directo</strong> con el cliente sobre Azure OpenAI. Elige un carrito del radar y <strong className="text-white/90">responde tú como el cliente</strong>.</>}
             </p>
           </div>
+
+          {offline && selected && (
+            <Card className="border-amber-200 bg-amber-50/60 p-4">
+              <div className="flex flex-col items-center gap-4 sm:flex-row">
+                <div className="rounded-xl bg-white p-2 shadow-sm"><QRCodeSVG value={`offline-cart-recovery://${selected.id}`} size={88} /></div>
+                <div className="text-sm text-slate-700">
+                  <div className="font-bold text-amber-900">Canal móvil preservado (WhatsApp/Telegram)</div>
+                  <p className="mt-1">Este QR es ilustrativo: en la demo estática no abre una sesión, no registra webhooks ni transmite datos. El hilo de mensajería se reproduce aquí con los mismos eventos deterministas.</p>
+                </div>
+              </div>
+            </Card>
+          )}
           <div className="flex items-center gap-2">
             <LiveBadge health={health} status={status} />
             <ModelChip health={health} />
@@ -766,10 +857,19 @@ export default function LiveRecovery({ health, status }: { health: Health | null
                           </div>
                         )}
                       </div>
+
                     )}
                   </div>
                 )}
               </div>
+
+              {(outcome === 'won' || outcome === 'lost') && (offline || channel === 'pc') && (
+                <div className="border-t border-slate-200 bg-white px-3 py-2">
+                  <button onClick={replayConversation} className="mx-auto flex items-center gap-1.5 rounded-full border border-primary-200 bg-primary-50 px-3 py-1.5 text-xs font-bold text-primary-700 hover:bg-primary-100">
+                    <RotateCcw size={13} /> Reiniciar y reproducir conversación
+                  </button>
+                </div>
+              )}
 
               {/* sugerencias del cliente (solo modo PC) */}
               {channel === 'pc' && outcome === 'open' && diag && !agentBusy && (

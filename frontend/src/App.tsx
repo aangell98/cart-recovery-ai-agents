@@ -70,7 +70,7 @@ export default function App() {
             <div className="hidden items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5 sm:flex">
               <button onClick={() => setMode('intro')} className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${mode === 'intro' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>Intro</button>
               <button onClick={() => setMode('vivo')} className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition ${mode === 'vivo' ? 'bg-primary-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
-                <Zap size={12} className={mode === 'vivo' ? 'fill-white' : ''} /> EN VIVO
+                <Zap size={12} className={mode === 'vivo' ? 'fill-white' : ''} /> {health?.service === 'offline-preservation' ? 'PRESERVADO' : 'EN VIVO'}
               </button>
             </div>
             {mode === 'intro' && (

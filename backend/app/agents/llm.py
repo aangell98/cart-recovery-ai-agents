@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator
 
-from azure_client import get_client, deployment_name
+from ai_provider import stream_completion
 
 
 def reasoning_effort() -> str | None:
@@ -29,32 +29,9 @@ async def chat_stream(
     {"type": "usage", ...} si el servicio lo reporta.
     Lanza excepción si Azure no está disponible (el llamador hace fallback a mock).
     """
-    client = await get_client()
     effort = reasoning_effort()
-    kwargs: dict = {
-        "model": deployment_name(),
-        "messages": messages,
-        "max_completion_tokens": max_tokens,
-        "stream": True,
-        "stream_options": {"include_usage": True},
-    }
-    if effort:
-        kwargs["extra_body"] = {"reasoning_effort": effort}
-
-    stream = await client.chat.completions.create(**kwargs)
-    async for chunk in stream:
-        if getattr(chunk, "usage", None):
-            u = chunk.usage
-            yield {
-                "type": "usage",
-                "prompt_tokens": getattr(u, "prompt_tokens", None),
-                "completion_tokens": getattr(u, "completion_tokens", None),
-            }
-        if not chunk.choices:
-            continue
-        delta = chunk.choices[0].delta
-        if delta and getattr(delta, "content", None):
-            yield {"type": "delta", "text": delta.content}
+    async for event in stream_completion(messages, max_tokens, effort):
+        yield event
 
 
 class MarkerSplitter:

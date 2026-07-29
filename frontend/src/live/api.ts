@@ -3,9 +3,17 @@
 // SSE por streaming con fetch + ReadableStream; WebSocket para el feed de carritos.
 // =============================================================================
 import { useEffect, useState } from 'react';
+import {
+  offlineAnalysis, offlineCartFeed, offlineCarts, offlineChat, offlineDiagnose, offlineHealth,
+} from './offline';
+export { boundedReconnectDelay, isCurrentSocketLifecycle } from './reconnect';
+
+export const OFFLINE_DEMO = (import.meta as any).env?.VITE_OFFLINE_DEMO === 'true';
+
 
 export const LIVE_API: string =
-  (import.meta as any).env?.VITE_LIVE_API?.replace(/\/$/, '') || 'http://localhost:8000';
+  (import.meta as any).env?.VITE_LIVE_API?.replace(/\/$/, '') ||
+  (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8000');
 
 export const LIVE_WS: string = LIVE_API.replace(/^http/, 'ws');
 
@@ -50,12 +58,14 @@ export interface Diagnosis {
 }
 
 export async function getHealth(signal?: AbortSignal): Promise<Health> {
+  if (OFFLINE_DEMO) return offlineHealth;
   const r = await fetch(`${LIVE_API}/api/health`, { signal });
   if (!r.ok) throw new Error(`health ${r.status}`);
   return r.json();
 }
 
 export async function getCarts(): Promise<CartLite[]> {
+  if (OFFLINE_DEMO) return offlineCarts();
   const r = await fetch(`${LIVE_API}/api/carts`);
   if (!r.ok) throw new Error(`carts ${r.status}`);
   const data = await r.json();
@@ -104,6 +114,7 @@ export interface DiagnoseCallbacks {
 }
 
 export function streamDiagnose(cart: CartLite, cb: DiagnoseCallbacks, signal?: AbortSignal): Promise<void> {
+  if (OFFLINE_DEMO) return offlineDiagnose(cart, cb, signal);
   return streamSSE('/api/recovery/diagnose', { cart }, (ev) => {
     switch (ev.type) {
       case 'start': cb.onStart?.(ev.cart); break;
@@ -132,6 +143,7 @@ export function streamRecoveryChat(
   cb: RecoveryChatCallbacks,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (OFFLINE_DEMO) return offlineChat(args, cb, signal);
   return streamSSE('/api/recovery/chat', {
     cart: args.cart,
     diagnosis: args.diagnosis,
@@ -171,6 +183,7 @@ export function streamAnalysis(
   cb: AnalysisCallbacks,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (OFFLINE_DEMO) return offlineAnalysis(args, cb, signal);
   return streamSSE('/api/recovery/analysis', {
     cart: args.cart, diagnosis: args.diagnosis, history: args.history,
   }, (ev) => {
@@ -185,7 +198,8 @@ export function streamAnalysis(
 
 // --- WhatsApp real (puente bidireccional) ------------------------------------
 export interface WhatsAppEvents {
-  onHello?: (info: { provider: string; history: ChatTurn[]; outcome: string }) => void;
+  onHello?: (info: { provider: string; history: ChatTurn[]; outcome: string; reconnectTicket?: string }) => void;
+  onTicket?: (ticket: string) => void;
   onCustomerMessage?: (text: string) => void;
   onChannelReady?: () => void;
   onAgentStart?: () => void;
@@ -197,9 +211,9 @@ export interface WhatsAppEvents {
   onStatus?: (open: boolean) => void;
 }
 
-export function connectWhatsApp(phone: string, ev: WhatsAppEvents): () => void {
+export function connectWhatsApp(sessionId: string, sessionTicket: string, ev: WhatsAppEvents): () => void {
   let ws: WebSocket | null = null;
-  const url = `${LIVE_WS}/ws/whatsapp/${encodeURIComponent(phone)}`;
+  const url = `${LIVE_WS}/ws/whatsapp/${encodeURIComponent(sessionId)}?ticket=${encodeURIComponent(sessionTicket)}`;
   try { ws = new WebSocket(url); } catch { ev.onStatus?.(false); return () => {}; }
   ws.onopen = () => ev.onStatus?.(true);
   ws.onclose = () => ev.onStatus?.(false);
@@ -208,7 +222,10 @@ export function connectWhatsApp(phone: string, ev: WhatsAppEvents): () => void {
     let d: any;
     try { d = JSON.parse(e.data); } catch { return; }
     switch (d.type) {
-      case 'hello': ev.onHello?.({ provider: d.provider, history: d.history ?? [], outcome: d.outcome ?? 'open' }); break;
+      case 'hello':
+        ev.onHello?.({ provider: d.provider, history: d.history ?? [], outcome: d.outcome ?? 'open', reconnectTicket: d.reconnect_ticket });
+        if (d.reconnect_ticket) ev.onTicket?.(d.reconnect_ticket);
+        break;
       case 'customer_message': ev.onCustomerMessage?.(d.text); break;
       case 'channel_ready': ev.onChannelReady?.(); break;
       case 'agent_start': ev.onAgentStart?.(); break;
@@ -222,7 +239,14 @@ export function connectWhatsApp(phone: string, ev: WhatsAppEvents): () => void {
   return () => { ws?.close(); };
 }
 
-export async function startWhatsApp(args: { cart: CartLite; diagnosis: Diagnosis; phone: string }): Promise<any> {
+export interface MessagingStart {
+  session_id: string;
+  session_ticket: string;
+  provider?: string;
+  business_number?: string;
+}
+
+export async function startWhatsApp(args: { cart: CartLite; diagnosis: Diagnosis; phone: string }): Promise<MessagingStart> {
   const r = await fetch(`${LIVE_API}/api/whatsapp/start`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -232,8 +256,14 @@ export async function startWhatsApp(args: { cart: CartLite; diagnosis: Diagnosis
   return r.json();
 }
 
+export async function refreshMessagingTicket(sessionId: string): Promise<MessagingStart> {
+  const r = await fetch(`${LIVE_API}/api/messaging/${encodeURIComponent(sessionId)}/ticket`, { method: 'POST' });
+  if (!r.ok) throw new Error(`ticket ${r.status}`);
+  return r.json();
+}
+
 // --- Telegram (presentado como WhatsApp) -------------------------------------
-export interface TelegramStart { code: string; bot_username: string; link: string; configured: boolean; bound: boolean; }
+export interface TelegramStart extends MessagingStart { code: string; bot_username: string; link: string; configured: boolean; bound: boolean; }
 
 export async function startTelegram(args: { cart: CartLite; diagnosis: Diagnosis }): Promise<TelegramStart> {
   const r = await fetch(`${LIVE_API}/api/telegram/start`, {
@@ -247,6 +277,7 @@ export async function startTelegram(args: { cart: CartLite; diagnosis: Diagnosis
 
 // --- Feed de carritos en vivo (WebSocket) ------------------------------------
 export function connectCartFeed(onCart: (c: CartLite) => void, onStatus?: (open: boolean) => void): () => void {
+  if (OFFLINE_DEMO) return offlineCartFeed(onCart, onStatus);
   let ws: WebSocket | null = null;
   let closed = false;
   let retry: ReturnType<typeof setTimeout> | null = null;
@@ -289,6 +320,11 @@ export function useHealth(): { health: Health | null; status: LiveStatus; online
   const [health, setHealth] = useState<Health | null>(null);
   const [status, setStatus] = useState<LiveStatus>('connecting');
   useEffect(() => {
+    if (OFFLINE_DEMO) {
+      setHealth(offlineHealth);
+      setStatus('online');
+      return;
+    }
     let active = true;
     let firstFailAt: number | null = null;
     const GRACE_MS = 25000; // ventana de "activando" antes de declarar offline

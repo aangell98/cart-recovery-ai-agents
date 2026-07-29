@@ -44,7 +44,7 @@ _client: AsyncAzureOpenAI | None = None
 
 
 def _insecure_tls() -> bool:
-    return os.environ.get("INSECURE_TLS", "true").lower() in ("1", "true", "yes")
+    return os.environ.get("INSECURE_TLS", "false").lower() in ("1", "true", "yes")
 
 
 def _use_apim() -> bool:
@@ -67,16 +67,23 @@ def _api_version() -> str:
 
 
 def _get_token_via_default_credential() -> str | None:
-    """DefaultAzureCredential — funciona con `az login`, managed identity y OIDC en CI."""
+    """Desarrollo local: DefaultAzureCredential. Producción usa identidad explícita."""
     try:
         from azure.identity import DefaultAzureCredential  # type: ignore
     except ImportError:
         return None
     try:
-        cred = DefaultAzureCredential(
-            exclude_interactive_browser_credential=True,
-            process_timeout=60,
-        )
+        auth_mode = os.environ.get("AZURE_AUTH_MODE", "development").lower()
+        if auth_mode == "managed-identity":
+            from azure.identity import ManagedIdentityCredential  # type: ignore
+            client_id = os.environ.get("AZURE_CLIENT_ID")
+            if not client_id:
+                raise RuntimeError("AZURE_AUTH_MODE=managed-identity requiere AZURE_CLIENT_ID.")
+            cred = ManagedIdentityCredential(client_id=client_id)
+        elif auth_mode == "development":
+            cred = DefaultAzureCredential(exclude_interactive_browser_credential=True, process_timeout=60)
+        else:
+            raise RuntimeError("AZURE_AUTH_MODE debe ser development o managed-identity.")
         token = cred.get_token("https://cognitiveservices.azure.com/.default")
         logger.info("Token Azure obtenido vía DefaultAzureCredential")
         return token.token

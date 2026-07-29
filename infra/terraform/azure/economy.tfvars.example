@@ -1,0 +1,4 @@
+name_prefix = "cartrecovery-dev"
+location    = "swedencentral"
+profile     = "economy"
+topology    = "standalone"

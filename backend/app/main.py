@@ -15,16 +15,18 @@ Usa Azure OpenAI si está configurado y fallback mock para que la demo nunca se 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
 import random
+import secrets
 import time
 
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
@@ -33,8 +35,9 @@ load_dotenv(override=False)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
 logger = logging.getLogger("recovery.api")
+_MESSAGE_RATE: dict[str, list[float]] = {}
 
-from azure_client import azure_configured, deployment_name, get_client  # noqa: E402
+from ai_provider import model_name, provider_configured, provider_name, warmup  # noqa: E402
 from agents import cart_agent  # noqa: E402
 from data_carts import cart_summary, CART_BY_ID, random_cart  # noqa: E402
 import whatsapp  # noqa: E402
@@ -48,25 +51,20 @@ async def _warmup() -> None:
     El coste alto (~15 s) está en la adquisición del token vía DefaultAzureCredential;
     se paga aquí en segundo plano al arrancar, no en la primera interacción del usuario.
     """
-    if not azure_configured():
-        logger.info("Sin Azure configurado: modo mock (sin warmup)")
+    if not provider_configured():
+        logger.info("Sin proveedor de IA configurado: modo mock (sin warmup)")
         return
     try:
         t0 = time.time()
-        client = await get_client()
-        await client.chat.completions.create(
-            model=deployment_name(),
-            messages=[{"role": "user", "content": "ok"}],
-            max_completion_tokens=16,
-        )
-        logger.info("Warmup completo en %.1fs (token AAD + modelo listos)", time.time() - t0)
+        await warmup()
+        logger.info("Warmup completo en %.1fs (%s listo)", time.time() - t0, provider_name())
     except Exception as exc:  # noqa: BLE001
         logger.warning("Warmup falló (se reintentará on-demand): %s", exc)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Cart-recovery backend arrancando · modo=%s", "live" if azure_configured() else "mock")
+    logger.info("Cart-recovery backend arrancando · modo=%s", "live" if provider_configured() else "mock")
     asyncio.create_task(_warmup())
     if telegram.configured():
         base = os.environ.get("PUBLIC_BASE_URL", "")
@@ -96,6 +94,31 @@ app.add_middleware(
 
 def _sse(event: dict) -> str:
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
+def _require_messaging_gateway(request: Request) -> None:
+    """Require the trusted gateway for billable models and messaging in every environment."""
+    token = os.environ.get("PUBLIC_MESSAGING_GATEWAY_TOKEN", "")
+    supplied = request.headers.get("X-Recovery-Gateway-Token", "")
+    host = request.client.host if request.client else ""
+    try:
+        local_network = ipaddress.ip_address(host).is_private or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        local_network = host == "localhost"
+    local_dev = (
+        os.environ.get("ENVIRONMENT", "").lower() == "development"
+        and os.environ.get("ALLOW_LOCAL_DIRECT_AUTH", "").lower() in ("1", "true", "yes")
+        and local_network
+    )
+    if not local_dev and (not token or not secrets.compare_digest(token, supplied)):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Messaging requires the authenticated gateway.")
+    key = host or "unknown"
+    now = time.monotonic()
+    recent = [item for item in _MESSAGE_RATE.get(key, []) if now - item < 60]
+    if len(recent) >= int(os.environ.get("MESSAGING_RATE_LIMIT_PER_MINUTE", "12")):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many messaging requests.")
+    recent.append(now)
+    _MESSAGE_RATE[key] = recent
 
 
 # ── Modelos ────────────────────────────────────────────────────────────────────
@@ -130,12 +153,12 @@ class TelegramStartRequest(BaseModel):
 # ── Salud ──────────────────────────────────────────────────────────────────────
 @app.get("/api/health")
 async def health():
-    live = azure_configured()
+    live = provider_configured()
     return {
         "status": "ok",
         "mode": "live" if live else "mock",
         "azure_connected": live,
-        "deployment": deployment_name() if live else None,
+        "deployment": model_name() if live else None,
         "service": "cart-recovery-live",
         "whatsapp": {
             "configured": whatsapp.configured(),
@@ -164,7 +187,8 @@ def _resolve_cart(req) -> dict:
 
 
 @app.post("/api/recovery/diagnose")
-async def recovery_diagnose(req: DiagnoseRequest):
+async def recovery_diagnose(req: DiagnoseRequest, request: Request):
+    _require_messaging_gateway(request)
     cart = _resolve_cart(req)
 
     async def gen():
@@ -182,7 +206,8 @@ async def recovery_diagnose(req: DiagnoseRequest):
 
 
 @app.post("/api/recovery/chat")
-async def recovery_chat(req: RecoveryChatRequest):
+async def recovery_chat(req: RecoveryChatRequest, request: Request):
+    _require_messaging_gateway(request)
     cart = _resolve_cart(req)
     diag = req.diagnosis or {}
 
@@ -205,7 +230,8 @@ async def recovery_chat(req: RecoveryChatRequest):
 
 
 @app.post("/api/recovery/analysis")
-async def recovery_analysis(req: RecoveryChatRequest):
+async def recovery_analysis(req: RecoveryChatRequest, request: Request):
+    _require_messaging_gateway(request)
     """Análisis post-mortem cuando la venta NO se recupera: motivo + consejos de mejora."""
     cart = _resolve_cart(req)
     diag = req.diagnosis or {}
@@ -226,15 +252,22 @@ async def recovery_analysis(req: RecoveryChatRequest):
 
 # ── WhatsApp real (puente bidireccional) ────────────────────────────────────────
 @app.post("/api/whatsapp/start")
-async def whatsapp_start(req: WhatsAppStartRequest):
+async def whatsapp_start(req: WhatsAppStartRequest, request: Request):
+    _require_messaging_gateway(request)
     cart = _resolve_cart(req)
     diag = req.diagnosis or {}
     phone = whatsapp.normalize_phone(req.phone)
     if not phone:
         return {"ok": False, "error": "phone requerido"}
     session = wa_sessions.start_session(phone, cart, diag)
-    asyncio.create_task(wa_sessions.run_agent_turn(session, kickoff=True))
-    return {"ok": True, "phone": phone, "provider": whatsapp.provider(), "business_number": whatsapp.business_number()}
+    wa_sessions.request_kickoff(session)
+    return {
+        "ok": True,
+        "session_id": session.session_id,
+        "session_ticket": session.subscription_ticket,
+        "provider": whatsapp.provider(),
+        "business_number": whatsapp.business_number(),
+    }
 
 
 @app.get("/api/whatsapp/webhook")
@@ -242,7 +275,8 @@ async def whatsapp_verify(request: Request):
     """Verificación del webhook de Meta Cloud API (hub.challenge)."""
     params = request.query_params
     if params.get("hub.mode") == "subscribe":
-        if params.get("hub.verify_token") == os.environ.get("META_WA_VERIFY_TOKEN", ""):
+        expected = os.environ.get("META_WA_VERIFY_TOKEN", "")
+        if expected and secrets.compare_digest(params.get("hub.verify_token", ""), expected):
             return PlainTextResponse(params.get("hub.challenge", ""))
         return PlainTextResponse("forbidden", status_code=403)
     return {"status": "ok"}
@@ -271,6 +305,8 @@ async def whatsapp_webhook(request: Request):
     validation = whatsapp.eventgrid_validation_response(js)
     if validation:
         return validation
+    if not whatsapp.verify_webhook(request.headers, raw, form, str(request.url)):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid provider webhook signature.")
 
     inbound = whatsapp.parse_inbound(content_type, raw, form, js)
     for msg in inbound:
@@ -280,13 +316,14 @@ async def whatsapp_webhook(request: Request):
 
 # ── Telegram (presentado como WhatsApp) ─────────────────────────────────────────
 @app.post("/api/telegram/start")
-async def telegram_start(req: TelegramStartRequest):
+async def telegram_start(req: TelegramStartRequest, request: Request):
     """Crea la sesión y devuelve el enlace t.me/<bot>?start=<código> + un QR para abrir el chat.
 
     Si el presentador ya escaneó antes (hay un chat de Telegram conocido), la sesión se vincula
     a ese mismo chat y se lanza el primer mensaje del agente automáticamente (``bound=true``),
     de modo que los casos sucesivos no requieren volver a escanear el QR.
     """
+    _require_messaging_gateway(request)
     cart = _resolve_cart(req)
     diag = req.diagnosis or {}
     session = wa_sessions.start_telegram_session(cart, diag)
@@ -294,17 +331,28 @@ async def telegram_start(req: TelegramStartRequest):
     uname = await telegram.bot_username()
     link = f"https://t.me/{uname}?start={session.phone}" if uname else ""
     if bound:
-        async def _kick():
-            await asyncio.sleep(0.9)  # deja que la pantalla se suscriba al WS antes del kickoff
-            await wa_sessions.run_agent_turn(session, kickoff=True)
-        asyncio.create_task(_kick())
-    return {"ok": True, "code": session.phone, "bot_username": uname, "link": link,
+        wa_sessions.request_kickoff(session)
+    return {"ok": True, "code": session.phone, "session_id": session.session_id,
+            "session_ticket": session.subscription_ticket, "bot_username": uname, "link": link,
             "configured": telegram.configured(), "bound": bound}
+
+
+@app.post("/api/messaging/{session_id}/ticket")
+async def refresh_messaging_ticket(session_id: str, request: Request):
+    """Gateway-authenticated reconnect ticket refresh; no phone identifier is accepted."""
+    _require_messaging_gateway(request)
+    wa_sessions.cleanup_expired()
+    session = wa_sessions.SESSIONS_BY_ID.get(session_id)
+    if session is None or session.revoked:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    return {"session_id": session_id, "session_ticket": wa_sessions.issue_subscription_ticket(session)}
 
 
 @app.post("/api/telegram/webhook")
 async def telegram_webhook(request: Request):
     """Updates entrantes del bot de Telegram (mensajes del cliente)."""
+    if not telegram.verify_webhook(request.headers):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid Telegram webhook secret.")
     try:
         js = await request.json()
     except Exception:  # noqa: BLE001
@@ -318,26 +366,31 @@ async def telegram_webhook(request: Request):
     return {"ok": True}
 
 
-@app.websocket("/ws/whatsapp/{phone}")
-async def ws_whatsapp(ws: WebSocket, phone: str):
-    phone = whatsapp.normalize_phone(phone)
+@app.websocket("/ws/whatsapp/{session_id}")
+async def ws_whatsapp(ws: WebSocket, session_id: str):
+    ticket = ws.query_params.get("ticket", "")
+    session = wa_sessions.get_authorized_session(session_id, ticket)
+    if session is None:
+        await ws.close(code=1008)
+        return
     await ws.accept()
-    wa_sessions.subscribe(phone, ws)
-    session = wa_sessions.get_session(phone)
+    wa_sessions.subscribe(session_id, ws)
+    reconnect_ticket = wa_sessions.issue_subscription_ticket(session)
     await ws.send_json({
         "type": "hello",
-        "phone": phone,
-        "provider": "telegram" if (session and session.channel == "telegram") else whatsapp.provider(),
-        "history": session.history if session else [],
-        "outcome": session.outcome if session else "open",
+        "provider": "telegram" if session.channel == "telegram" else whatsapp.provider(),
+        "history": session.history,
+        "outcome": session.outcome,
+        "reconnect_ticket": reconnect_ticket,
     })
+    wa_sessions.kickoff_if_subscribed(session)
     try:
         while True:
             await ws.receive_text()  # mantener viva la conexión
     except WebSocketDisconnect:
-        wa_sessions.unsubscribe(phone, ws)
+        wa_sessions.unsubscribe(session_id, ws)
     except Exception:  # noqa: BLE001
-        wa_sessions.unsubscribe(phone, ws)
+        wa_sessions.unsubscribe(session_id, ws)
 
 # ── Feed de carritos abandonados en vivo — WebSocket ────────────────────────────
 @app.websocket("/ws/carts")
@@ -345,7 +398,7 @@ async def ws_carts(ws: WebSocket):
     await ws.accept()
     logger.info("WS /ws/carts conectado")
     try:
-        await ws.send_json({"type": "hello", "mode": "live" if azure_configured() else "mock"})
+        await ws.send_json({"type": "hello", "mode": "live" if provider_configured() else "mock"})
         while True:
             await asyncio.sleep(random.uniform(3.5, 6.5))
             cart = random_cart()
